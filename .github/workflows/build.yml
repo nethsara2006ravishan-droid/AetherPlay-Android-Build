@@ -1,6 +1,8 @@
 name: AetherPlay Android Build
 
-on: [push, workflow_dispatch]
+on:
+  push:
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -18,41 +20,41 @@ jobs:
         shell: bash
         run: |
           ZIP_FILE=$(find . -type f \
-            -name "AetherPlay_Full_Update.zip" \
+            -iname "AetherPlay_RecentHistory_VLC_Fallback_Fix.zip" \
             -not -path "./.git/*" | head -n 1)
 
           if [ -z "$ZIP_FILE" ]; then
-            echo "ERROR: AetherPlay_Full_Update.zip not found!"
+            echo "::error::AetherPlay ZIP not found!"
             echo "Available ZIP files:"
             find . -type f -iname "*.zip"
             exit 1
           fi
 
-          echo "Found ZIP: $ZIP_FILE"
+          echo "Found: $ZIP_FILE"
 
           mkdir -p extracted_project
           unzip -oq "$ZIP_FILE" -d extracted_project
 
-          echo "ZIP extracted successfully."
+          echo "ZIP extraction completed."
 
-      - name: Locate Android Project
+      - name: Verify Android Project
         shell: bash
         run: |
-          SETTINGS=$(find extracted_project -type f \
-            \( -name "settings.gradle" -o -name "settings.gradle.kts" \) \
-            -not -path "*/.gradle/*" | head -n 1)
-
-          if [ -z "$SETTINGS" ]; then
-            echo "ERROR: Android Gradle project not found!"
-            find extracted_project -maxdepth 4 -type f
+          if [ ! -f "extracted_project/settings.gradle.kts" ] && \
+             [ ! -f "extracted_project/settings.gradle" ]; then
+            echo "::error::Gradle settings file not found!"
             exit 1
           fi
 
-          PROJECT_DIR=$(dirname "$SETTINGS")
+          if [ ! -f "extracted_project/app/build.gradle.kts" ] && \
+             [ ! -f "extracted_project/app/build.gradle" ]; then
+            echo "::error::Android app module not found!"
+            exit 1
+          fi
 
-          echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
+          echo "PROJECT_DIR=extracted_project" >> "$GITHUB_ENV"
 
-          echo "Android project found: $PROJECT_DIR"
+          echo "Android project verified."
 
       - name: Set Up JDK 17
         uses: actions/setup-java@v4
@@ -105,8 +107,8 @@ jobs:
             "libvlc-all" "$PROJECT_DIR"; then
             echo "VLC dependency declaration found."
           else
-            echo "WARNING: VLC dependency declaration not found."
-            echo "Continuing build to collect actual Gradle errors."
+            echo "::error::VLC dependency declaration missing!"
+            exit 1
           fi
 
       - name: Build AetherPlay APK
@@ -114,30 +116,31 @@ jobs:
         run: |
           cd "$PROJECT_DIR"
 
-          if [ -f "./gradlew" ]; then
-            chmod +x ./gradlew
+          echo "Starting AetherPlay Android Build..."
 
-            ./gradlew assembleDebug \
-              --no-daemon \
-              --stacktrace
-          else
-            gradle assembleDebug \
-              --no-daemon \
-              --stacktrace
-          fi
+          gradle assembleDebug \
+            --no-daemon \
+            --stacktrace
 
-      - name: Find Generated APK
+      - name: Verify Generated APK
         shell: bash
         run: |
-          echo "Searching for APK..."
+          APK=$(find "$PROJECT_DIR" -type f \
+            -path "*/build/outputs/apk/debug/*.apk" \
+            | head -n 1)
 
-          find "$PROJECT_DIR" -type f \
-            -path "*/build/outputs/apk/*/*.apk"
+          if [ -z "$APK" ]; then
+            echo "::error::APK was not generated!"
+            exit 1
+          fi
+
+          echo "APK successfully generated:"
+          ls -lh "$APK"
 
       - name: Upload AetherPlay APK
         uses: actions/upload-artifact@v4
         with:
-          name: AetherPlay-Full-Update-APK
-          path: "extracted_project/**/build/outputs/apk/debug/*.apk"
+          name: AetherPlay-RecentHistory-VLC-Fix
+          path: "extracted_project/app/build/outputs/apk/debug/*.apk"
           if-no-files-found: error
           retention-days: 14
