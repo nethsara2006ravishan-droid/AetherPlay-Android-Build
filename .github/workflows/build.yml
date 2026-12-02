@@ -14,20 +14,37 @@ jobs:
       - name: Checkout Repository
         uses: actions/checkout@v4
 
-      - name: Find and Extract Project ZIP
+      - name: Find and Extract AetherPlay VLC Hybrid ZIP
         shell: bash
         run: |
-          ZIP_FILE=$(find . -maxdepth 3 -type f -iname "*.zip" -not -path "./.git/*" | head -n 1)
+          ZIP_FILE=$(find . -type f \
+            -name "AetherPlay_VLC_Hybrid_Update.zip" \
+            -not -path "./.git/*" | head -n 1)
 
-          if [ -n "$ZIP_FILE" ]; then
-            mkdir -p extracted_project
-            unzip -oq "$ZIP_FILE" -d extracted_project
+          if [ -z "$ZIP_FILE" ]; then
+            echo "ERROR: AetherPlay_VLC_Hybrid_Update.zip not found!"
+            exit 1
           fi
+
+          echo "Using ZIP: $ZIP_FILE"
+
+          mkdir -p extracted_project
+          unzip -oq "$ZIP_FILE" -d extracted_project
+
+          if [ ! -f "extracted_project/settings.gradle.kts" ] && \
+             [ ! -f "extracted_project/settings.gradle" ]; then
+            echo "ERROR: Gradle project not found inside ZIP!"
+            exit 1
+          fi
+
+          echo "AetherPlay project extracted successfully."
 
       - name: Locate Android Project
         shell: bash
         run: |
-          SETTINGS=$(find . -type f \( -name "settings.gradle" -o -name "settings.gradle.kts" \) -not -path "./.git/*" -not -path "*/.gradle/*" | head -n 1)
+          SETTINGS=$(find extracted_project -type f \
+            \( -name "settings.gradle" -o -name "settings.gradle.kts" \) \
+            | head -n 1)
 
           if [ -z "$SETTINGS" ]; then
             echo "ERROR: Android Gradle project not found."
@@ -35,7 +52,9 @@ jobs:
           fi
 
           PROJECT_DIR=$(dirname "$SETTINGS")
+
           echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
+
           echo "Project found: $PROJECT_DIR"
 
       - name: Set Up JDK 17
@@ -48,8 +67,14 @@ jobs:
         uses: android-actions/setup-android@v4
 
       - name: Install Android SDK
+        shell: bash
         run: |
-          sdkmanager "platform-tools" "platforms;android-36" "build-tools;36.0.0"
+          yes | sdkmanager --licenses || true
+
+          sdkmanager \
+            "platform-tools" \
+            "platforms;android-36" \
+            "build-tools;36.0.0"
 
       - name: Generate Debug Keystore
         shell: bash
@@ -72,20 +97,30 @@ jobs:
         with:
           gradle-version: "9.3.1"
 
+      - name: Verify VLC Dependency
+        shell: bash
+        run: |
+          if ! grep -q "org.videolan.android:libvlc-all" \
+            "$PROJECT_DIR/app/build.gradle.kts"; then
+            echo "ERROR: VLC dependency missing!"
+            exit 1
+          fi
+
+          echo "VLC dependency detected."
+
       - name: Build APK
         shell: bash
         run: |
-          if [ -f "$PROJECT_DIR/gradlew" ]; then
-            chmod +x "$PROJECT_DIR/gradlew"
-            "$PROJECT_DIR/gradlew" -p "$PROJECT_DIR" assembleDebug --no-daemon --stacktrace
-          else
-            gradle -p "$PROJECT_DIR" assembleDebug --no-daemon --stacktrace
-          fi
+          cd "$PROJECT_DIR"
+
+          gradle assembleDebug \
+            --no-daemon \
+            --stacktrace
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: AetherPlay-Debug-APK
-          path: "**/build/outputs/apk/debug/*.apk"
+          name: AetherPlay-VLC-Hybrid-APK
+          path: "extracted_project/**/build/outputs/apk/debug/*.apk"
           if-no-files-found: error
           retention-days: 14
