@@ -22,7 +22,7 @@ jobs:
         shell: bash
         run: |
           ZIP_FILE=$(find . -type f \
-            -iname "AetherPlay_Media3_libmpv_Fallback_Update.zip" \
+            -iname "AetherPlay_Media3_libmpv_Fallback_Update_FIXED.zip" \
             -not -path "./.git/*" | head -n 1)
 
           if [ -z "$ZIP_FILE" ]; then
@@ -30,6 +30,8 @@ jobs:
             find . -type f -iname "*.zip"
             exit 1
           fi
+
+          echo "Found ZIP: $ZIP_FILE"
 
           mkdir -p extracted_project
           unzip -oq "$ZIP_FILE" -d extracted_project
@@ -55,21 +57,42 @@ jobs:
 
           echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
 
-      - name: Fix Android Compile SDK
+          echo "Project verification successful."
+
+      - name: Verify Media3 and libmpv
         shell: bash
         run: |
-          FILE="$PROJECT_DIR/app/build.gradle.kts"
+          APP_FILE="$PROJECT_DIR/app/build.gradle.kts"
+          SETTINGS_FILE="$PROJECT_DIR/settings.gradle.kts"
 
-          sed -i \
-            's/compileSdk { version = release(36) { minorApiLevel = 1 } }/compileSdk = 36/' \
-            "$FILE"
-
-          if grep -q "minorApiLevel" "$FILE"; then
-            echo "::error::Old SDK configuration remains!"
+          if ! grep -Fq \
+            'io.github.yuroyami:libmpv-kmp-view:0.3.0' \
+            "$APP_FILE"; then
+            echo "::error::libmpv dependency missing!"
             exit 1
           fi
 
-          grep -n "compileSdk" "$FILE"
+          if ! grep -Fq \
+            'https://yuroyami.github.io/maven' \
+            "$SETTINGS_FILE"; then
+            echo "::error::libmpv Maven repository missing!"
+            exit 1
+          fi
+
+          if ! grep -q 'libs.androidx.media3.exoplayer' "$APP_FILE"; then
+            echo "::error::Media3 dependency missing!"
+            exit 1
+          fi
+
+          if grep -q 'libvlc-all' "$APP_FILE"; then
+            echo "::error::Old VLC dependency still exists!"
+            exit 1
+          fi
+
+          echo "Media3 verified."
+          echo "libmpv 0.3.0 verified."
+          echo "Maven repository verified."
+          echo "VLC dependency removed."
 
       - name: Set Up JDK 17
         uses: actions/setup-java@v4
@@ -90,6 +113,8 @@ jobs:
             "platforms;android-36" \
             "build-tools;36.0.0"
 
+          echo "Android SDK installation completed."
+
       - name: Generate Debug Keystore
         shell: bash
         run: |
@@ -108,30 +133,6 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "9.3.1"
-
-      - name: Verify Media3 and libmpv Dependencies
-        shell: bash
-        run: |
-          FILE="$PROJECT_DIR/app/build.gradle.kts"
-
-          if ! grep -q 'libmpv-kmp-view:0.4.0' "$FILE"; then
-            echo "::error::libmpv dependency missing!"
-            exit 1
-          fi
-
-          if ! grep -q 'libs.androidx.media3.exoplayer' "$FILE"; then
-            echo "::error::Media3 dependency missing!"
-            exit 1
-          fi
-
-          if grep -q 'libvlc-all' "$FILE"; then
-            echo "::error::Old VLC dependency still exists!"
-            exit 1
-          fi
-
-          echo "Media3 verified."
-          echo "libmpv verified."
-          echo "VLC dependency removed."
 
       - name: Build AetherPlay APK
         shell: bash
