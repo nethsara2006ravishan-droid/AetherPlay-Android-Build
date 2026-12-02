@@ -90,8 +90,7 @@ jobs:
           fi
 
           echo "Media3 verified."
-          echo "libmpv 0.3.0 verified."
-          echo "Maven repository verified."
+          echo "libmpv verified."
           echo "VLC dependency removed."
 
       - name: Set Up JDK 17
@@ -140,6 +139,7 @@ jobs:
           cd "$PROJECT_DIR"
 
           gradle assembleDebug \
+            --no-configuration-cache \
             --no-daemon \
             --stacktrace
 
