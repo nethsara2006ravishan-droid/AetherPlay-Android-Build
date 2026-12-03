@@ -1,0 +1,229 @@
+name: AetherPlay Android Build
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build AetherPlay APK
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Find and Extract Updated ZIP
+        shell: bash
+        run: |
+          set -e
+
+          ZIP_FILE=""
+
+          while IFS= read -r FILE; do
+            if unzip -Z1 "$FILE" | grep -qx "settings.gradle.kts" &&
+               unzip -Z1 "$FILE" | grep -qx "app/build.gradle.kts"; then
+              ZIP_FILE="$FILE"
+              break
+            fi
+          done < <(find . -type f -iname "*.zip" \
+            -not -path "./.git/*")
+
+          if [ -z "$ZIP_FILE" ]; then
+            echo "::error::AetherPlay Android project ZIP not found!"
+            find . -type f -iname "*.zip"
+            exit 1
+          fi
+
+          echo "Found project: $ZIP_FILE"
+
+          mkdir -p extracted_project
+
+          unzip -oq "$ZIP_FILE" -d extracted_project
+
+          echo "ZIP extraction successful."
+
+      - name: Verify Android Project
+        shell: bash
+        run: |
+          set -e
+
+          PROJECT_DIR="extracted_project"
+
+          REQUIRED_FILES=(
+            settings.gradle.kts
+            build.gradle.kts
+            app/build.gradle.kts
+            gradle/libs.versions.toml
+            gradle/wrapper/gradle-wrapper.jar
+            gradlew
+            app/src/main/AndroidManifest.xml
+          )
+
+          for FILE in "${REQUIRED_FILES[@]}"; do
+            if [ ! -f "$PROJECT_DIR/$FILE" ]; then
+              echo "::error::Missing project file: $FILE"
+              exit 1
+            fi
+          done
+
+          chmod +x "$PROJECT_DIR/gradlew"
+
+          echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
+
+          echo "Android project verified."
+
+      - name: Verify Media3 and libmpv
+        shell: bash
+        run: |
+          set -e
+
+          APP_FILE="$PROJECT_DIR/app/build.gradle.kts"
+          SETTINGS_FILE="$PROJECT_DIR/settings.gradle.kts"
+          VERSION_FILE="$PROJECT_DIR/gradle/libs.versions.toml"
+
+          if ! grep -Fq 'libs.androidx.media3.exoplayer' "$APP_FILE"; then
+            echo "::error::Media3 ExoPlayer dependency missing!"
+            exit 1
+          fi
+
+          if ! grep -Fq 'libs.libmpv' "$APP_FILE"; then
+            echo "::error::libmpv dependency missing!"
+            exit 1
+          fi
+
+          if ! grep -Fq 'group = "dev.jdtech.mpv"' "$VERSION_FILE"; then
+            echo "::error::Incorrect libmpv group!"
+            exit 1
+          fi
+
+          if ! grep -Fq 'libmpv = "1.0.0"' "$VERSION_FILE"; then
+            echo "::error::Expected libmpv version 1.0.0!"
+            exit 1
+          fi
+
+          if ! grep -Fq 'mavenCentral()' "$SETTINGS_FILE"; then
+            echo "::error::Maven Central repository missing!"
+            exit 1
+          fi
+
+          if grep -Fq 'libvlc-all' "$APP_FILE"; then
+            echo "::error::Old VLC dependency detected!"
+            exit 1
+          fi
+
+          echo "Media3 dependency verified."
+          echo "libmpv 1.0.0 verified."
+          echo "Maven Central verified."
+          echo "VLC dependency removed."
+
+      - name: Verify Google Services Configuration
+        shell: bash
+        run: |
+          set -e
+
+          APP_FILE="$PROJECT_DIR/app/build.gradle.kts"
+          PROP_FILE="$PROJECT_DIR/gradle.properties"
+
+          if ! grep -Fq \
+            'missingGoogleServicesStrategy = MissingGoogleServicesStrategy.WARN' \
+            "$APP_FILE"; then
+            echo "::error::Google Services WARN configuration missing!"
+            exit 1
+          fi
+
+          if ! grep -Fq \
+            'googleServices.missing.passthrough=true' \
+            "$PROP_FILE"; then
+            echo "::error::Google Services passthrough configuration missing!"
+            exit 1
+          fi
+
+          echo "Google Services missing-file handling verified."
+
+      - name: Set Up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set Up Android SDK
+        uses: android-actions/setup-android@v4
+
+      - name: Install Android SDK
+        shell: bash
+        run: |
+          yes | sdkmanager --licenses >/dev/null 2>&1 || true
+
+          sdkmanager \
+            "platform-tools" \
+            "platforms;android-36" \
+            "build-tools;36.0.0"
+
+          echo "Android SDK installation completed."
+
+      - name: Generate Debug Keystore
+        shell: bash
+        run: |
+          keytool -genkeypair \
+            -v \
+            -keystore "$PROJECT_DIR/debug.keystore" \
+            -storepass android \
+            -alias androiddebugkey \
+            -keypass android \
+            -keyalg RSA \
+            -keysize 2048 \
+            -validity 10000 \
+            -dname "CN=Android Debug,O=Android,C=US"
+
+          echo "Debug Keystore generated."
+
+      - name: Set Up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Verify Gradle Wrapper
+        shell: bash
+        run: |
+          cd "$PROJECT_DIR"
+
+          ./gradlew --version
+
+      - name: Build AetherPlay APK
+        shell: bash
+        run: |
+          cd "$PROJECT_DIR"
+
+          ./gradlew :app:assembleDebug \
+            --no-configuration-cache \
+            --no-daemon \
+            --stacktrace
+
+      - name: Verify APK
+        shell: bash
+        run: |
+          APK=$(find "$PROJECT_DIR/app/build/outputs/apk/debug" \
+            -type f -name "*.apk" | head -n 1)
+
+          if [ -z "$APK" ]; then
+            echo "::error::APK generation failed!"
+            exit 1
+          fi
+
+          echo "================================"
+          echo "AETHERPLAY APK BUILD SUCCESSFUL!"
+          echo "================================"
+
+          ls -lh "$APK"
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: AetherPlay-Media3-libmpv-APK
+          path: extracted_project/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+          retention-days: 14
