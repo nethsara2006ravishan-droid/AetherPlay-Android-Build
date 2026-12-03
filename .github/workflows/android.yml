@@ -18,24 +18,36 @@ jobs:
       - name: Checkout Repository
         uses: actions/checkout@v4
 
-      - name: Find and Extract Updated ZIP
+      - name: Find and Extract Updated AetherPlay ZIP
         shell: bash
         run: |
-          set -e
+          set -euo pipefail
 
+          PREFERRED_ZIP="AetherPlay_Natural_Sinhala_Subtitle_Update.zip"
           ZIP_FILE=""
 
-          while IFS= read -r FILE; do
-            if unzip -Z1 "$FILE" | grep -qx "settings.gradle.kts" &&
-               unzip -Z1 "$FILE" | grep -qx "app/build.gradle.kts"; then
-              ZIP_FILE="$FILE"
-              break
+          if [ -f "$PREFERRED_ZIP" ]; then
+            if unzip -tq "$PREFERRED_ZIP" >/dev/null &&
+               unzip -Z1 "$PREFERRED_ZIP" | grep -qx "settings.gradle.kts" &&
+               unzip -Z1 "$PREFERRED_ZIP" | grep -qx "app/build.gradle.kts"; then
+              ZIP_FILE="$PREFERRED_ZIP"
             fi
-          done < <(find . -type f -iname "*.zip" \
-            -not -path "./.git/*")
+          fi
 
           if [ -z "$ZIP_FILE" ]; then
-            echo "::error::AetherPlay Android project ZIP not found!"
+            while IFS= read -r FILE; do
+              if unzip -tq "$FILE" >/dev/null 2>&1 &&
+                 unzip -Z1 "$FILE" | grep -qx "settings.gradle.kts" &&
+                 unzip -Z1 "$FILE" | grep -qx "app/build.gradle.kts"; then
+                ZIP_FILE="$FILE"
+                break
+              fi
+            done < <(find . -type f -iname "*.zip" \
+              -not -path "./.git/*")
+          fi
+
+          if [ -z "$ZIP_FILE" ]; then
+            echo "::error::Updated AetherPlay project ZIP not found!"
             find . -type f -iname "*.zip"
             exit 1
           fi
@@ -51,7 +63,7 @@ jobs:
       - name: Verify Android Project
         shell: bash
         run: |
-          set -e
+          set -euo pipefail
 
           PROJECT_DIR="extracted_project"
 
@@ -61,6 +73,7 @@ jobs:
             app/build.gradle.kts
             gradle/libs.versions.toml
             gradle/wrapper/gradle-wrapper.jar
+            gradle/wrapper/gradle-wrapper.properties
             gradlew
             app/src/main/AndroidManifest.xml
           )
@@ -81,7 +94,7 @@ jobs:
       - name: Verify Media3 and libmpv
         shell: bash
         run: |
-          set -e
+          set -euo pipefail
 
           APP_FILE="$PROJECT_DIR/app/build.gradle.kts"
           SETTINGS_FILE="$PROJECT_DIR/settings.gradle.kts"
@@ -117,15 +130,28 @@ jobs:
             exit 1
           fi
 
-          echo "Media3 dependency verified."
-          echo "libmpv 1.0.0 verified."
+          echo "Media3 verified."
+          echo "libmpv verified."
           echo "Maven Central verified."
-          echo "VLC dependency removed."
+
+      - name: Verify Android SDK 36.1 Configuration
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          APP_FILE="$PROJECT_DIR/app/build.gradle.kts"
+
+          if ! grep -Fq 'minorApiLevel = 1' "$APP_FILE"; then
+            echo "::error::Android SDK 36.1 configuration missing!"
+            exit 1
+          fi
+
+          echo "Android SDK 36.1 configuration verified."
 
       - name: Verify Google Services Configuration
         shell: bash
         run: |
-          set -e
+          set -euo pipefail
 
           APP_FILE="$PROJECT_DIR/app/build.gradle.kts"
           PROP_FILE="$PROJECT_DIR/gradle.properties"
@@ -155,21 +181,25 @@ jobs:
       - name: Set Up Android SDK
         uses: android-actions/setup-android@v4
 
-      - name: Install Android SDK
+      - name: Install Android SDK 36.1
         shell: bash
         run: |
+          set -euo pipefail
+
           yes | sdkmanager --licenses >/dev/null 2>&1 || true
 
           sdkmanager \
             "platform-tools" \
-            "platforms;android-36" \
+            "platforms;android-36.1" \
             "build-tools;36.0.0"
 
-          echo "Android SDK installation completed."
+          echo "Android SDK 36.1 installation completed."
 
       - name: Generate Debug Keystore
         shell: bash
         run: |
+          set -euo pipefail
+
           keytool -genkeypair \
             -v \
             -keystore "$PROJECT_DIR/debug.keystore" \
@@ -189,12 +219,17 @@ jobs:
       - name: Verify Gradle Wrapper
         shell: bash
         run: |
+          set -euo pipefail
+
           cd "$PROJECT_DIR"
+
           ./gradlew --version
 
       - name: Build AetherPlay APK
         shell: bash
         run: |
+          set -euo pipefail
+
           cd "$PROJECT_DIR"
 
           ./gradlew :app:assembleDebug \
@@ -205,6 +240,8 @@ jobs:
       - name: Verify APK
         shell: bash
         run: |
+          set -euo pipefail
+
           APK=$(find "$PROJECT_DIR/app/build/outputs/apk/debug" \
             -type f -name "*.apk" | head -n 1)
 
@@ -222,7 +259,7 @@ jobs:
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: AetherPlay-Media3-libmpv-APK
+          name: AetherPlay-Natural-Sinhala-APK
           path: extracted_project/app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
           retention-days: 14
